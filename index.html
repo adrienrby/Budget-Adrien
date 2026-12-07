@@ -261,6 +261,8 @@ function defaultCats(){
   return cats;
 }
 var cdate=function(e){return e.cd?e.cd+'-01':e.date};
+var noteOn=function(e){return e.type==='note'&&!(S.prefs.noteOff&&S.prefs.noteOff[e.sub])};
+var isOut=function(e){return e.type==='out'||noteOn(e)};
 var inBudget=function(e){return cdate(e)>=S.start};
 function vehOf(id){return S.vehicles.filter(function(v){return v.id===id})[0]}
 function carCounted(e){if(e.cat!=='voit'||!e.veh)return false;var v=vehOf(e.veh);return !!v&&(!v.date||e.date>=v.date)}
@@ -338,26 +340,26 @@ function carStats(vid){
 
 /* ───────── Rendu: pages ───────── */
 function rowEntry(e){
-  var c=catById(e.cat), sign=e.type==='in'?'+':e.type==='note'?'':'−';
+  var c=catById(e.cat), sign=e.type==='in'?'+':(e.type==='note'&&!noteOn(e))?'':'−';
   var who=e.payee||(e.cat==='voit'?(subOf('voit',e.sub)||{}).name:'Sans destinataire');
   var extra=e.cat==='voit'&&e.sub==='voit-essence'&&e.litres?fmt(e.litres)+' L'+(e.km?' · '+fmt0(e.km)+' km':''):(e.desc||labelOf(e));
   return '<button class="item" data-act="e-open" data-id="'+e.id+'"><span class="dot" style="background:'+(c?c.color:'#888')+'"></span>'+
     '<span class="grow"><span class="ell" style="display:block;font-weight:600">'+esc(who)+(e.flag?' <span class="pill warn">à vérifier</span>':'')+(e.cd&&e.cd!==e.date.slice(0,7)?' <span class="pill">compté '+MONTHS[+e.cd.slice(5)-1].slice(0,4)+'. '+e.cd.slice(0,4)+'</span>':'')+'</span>'+
     '<span class="ell muted small" style="display:block">'+dmy(e.date)+' · '+esc(extra)+'</span></span>'+
-    '<span class="num" style="font-weight:700;color:'+(e.type==='in'?'var(--in)':e.type==='note'?'var(--muted)':'var(--fg)')+'">'+sign+fmt(e.amount)+'</span></button>';
+    '<span class="num" style="font-weight:700;color:'+(e.type==='in'?'var(--in)':(e.type==='note'&&!noteOn(e))?'var(--muted)':'var(--fg)')+'">'+sign+fmt(e.amount)+'</span></button>';
 }
 
 function viewHome(){
   var p=S.prefs, inP=periodTest();
-  var real=S.entries.filter(function(e){return e.type!=='note'&&inBudget(e)&&inP(cdate(e))});
-  var outs=real.filter(function(e){return e.type==='out'}), ins=real.filter(function(e){return e.type==='in'});
+  var real=S.entries.filter(function(e){return (e.type!=='note'||noteOn(e))&&inBudget(e)&&inP(cdate(e))});
+  var outs=real.filter(isOut), ins=real.filter(function(e){return e.type==='in'});
   var tOut=sum(outs), tIn=sum(ins), solde=tIn-tOut;
-  var yearOuts=S.entries.filter(function(e){return e.type==='out'&&inBudget(e)&&cdate(e).slice(0,4)===String(p.y)});
+  var yearOuts=S.entries.filter(function(e){return isOut(e)&&inBudget(e)&&cdate(e).slice(0,4)===String(p.y)});
   var div=(p.y<NOW.getFullYear())?12:(p.y===NOW.getFullYear()?NOW.getMonth()+1:12);
   var byCat={};
   outs.forEach(function(e){var o=byCat[e.cat]=byCat[e.cat]||{t:0,s:{}};o.t+=e.amount;var k=e.sub||'_';o.s[k]=(o.s[k]||0)+e.amount});
   var cats=Object.keys(byCat).sort(function(a,b){return byCat[b].t-byCat[a].t}), max=cats.length?byCat[cats[0]].t:1;
-  var monthTot=[];for(var i=0;i<12;i++){monthTot.push(sum(S.entries.filter(function(e){return e.type==='out'&&inBudget(e)&&cdate(e).slice(0,7)===p.y+'-'+pad(i+1)})))}
+  var monthTot=[];for(var i=0;i<12;i++){monthTot.push(sum(S.entries.filter(function(e){return isOut(e)&&inBudget(e)&&cdate(e).slice(0,7)===p.y+'-'+pad(i+1)})))}
   var mmax=Math.max.apply(null,monthTot.concat([1]));
   var label=p.mode==='y'?String(p.y):MONTHS[p.m]+' '+p.y;
   var due=dueSoon();
@@ -398,7 +400,7 @@ function viewHome(){
 
 function viewJournal(){
   var q=journalQ.trim().toLowerCase();
-  var es=S.entries.filter(function(e){return e.type!=='note'&&inBudget(e)&&(journalF==='all'||e.type===journalF)&&(!q||((e.payee+' '+e.desc+' '+labelOf(e)).toLowerCase().indexOf(q)>-1))})
+  var es=S.entries.filter(function(e){return (e.type!=='note'||noteOn(e))&&inBudget(e)&&(journalF==='all'||(journalF==='out'?isOut(e):e.type===journalF))&&(!q||((e.payee+' '+e.desc+' '+labelOf(e)).toLowerCase().indexOf(q)>-1))})
     .sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:0});
   var h='<div><div class="lbl">Toutes les écritures</div><h1>Journal</h1></div>';
   h+='<input id="jq" type="search" placeholder="Chercher un destinataire, une description…" value="'+esc(journalQ)+'" data-bind="J.q" aria-label="Chercher">';
@@ -437,8 +439,9 @@ function viewNotes(){
   var accs=catById('notes').subs;
   var all=S.entries.filter(function(e){return e.type==='note'&&inBudget(e)});
   var list=all.filter(function(e){return !noteAcc||e.sub===noteAcc}).sort(function(a,b){return a.date<b.date?1:-1});
-  var h=backHead('Notes de paiement','Hors dépenses et hors solde');
-  h+='<div class="card small muted">Ces lignes servent à savoir quelle facture est payée avec quelle carte ou quel compte. Elles ne comptent dans aucun total de dépenses.</div>';
+  var h=backHead('Notes de paiement','Comptées dans les dépenses, au choix');
+  h+='<div class="card small muted">Ces paiements (carte, compte commun, épargne, Neon) sont <b>comptés dans tes dépenses</b>. Désactive un compte ci-dessous s’il ne doit pas compter, par exemple l’épargne, qui est un virement.</div>';
+  h+='<div class="card" style="padding:4px 16px">'+accs.map(function(a){var on=!(S.prefs.noteOff&&S.prefs.noteOff[a.id]);return '<div class="item" style="min-height:52px"><span class="grow" style="font-weight:600">'+esc(a.name)+'</span><button class="chip '+(on?'on':'')+'" data-act="n-tog" data-id="'+a.id+'" aria-pressed="'+on+'">'+(on?'Compté':'Non compté')+'</button></div>'}).join('')+'</div>';
   h+='<div class="kpis">'+accs.map(function(a){var es=all.filter(function(e){return e.sub===a.id});
     return '<button class="kpi" data-act="n-acc" data-id="'+a.id+'" style="'+(noteAcc===a.id?'box-shadow:inset 0 0 0 2px var(--accent)':'')+'"><div class="lbl" style="font-size:11px">'+esc(a.name)+'</div><div class="v num">'+fmt(sum(es))+'</div><div class="small muted">'+es.length+' note'+(es.length>1?'s':'')+'</div></button>'}).join('')+'</div>';
   h+='<div class="between"><h2>'+(noteAcc?esc((subOf('notes',noteAcc)||{}).name):'Toutes les notes')+'</h2>'+(noteAcc?'<button class="chip" data-act="n-acc" data-id="">Tout voir</button>':'')+'</div>';
@@ -448,7 +451,7 @@ function viewNotes(){
 
 function viewPayees(){
   var g={};
-  S.entries.forEach(function(e){if(e.type==='note'||!e.payee||!inBudget(e))return;var o=g[e.payee]=g[e.payee]||{t:0,n:0};o.t+=e.amount;o.n++});
+  S.entries.forEach(function(e){if((e.type==='note'&&!noteOn(e))||!e.payee||!inBudget(e))return;var o=g[e.payee]=g[e.payee]||{t:0,n:0};o.t+=e.amount;o.n++});
   S.payees.forEach(function(p){if(!g[p])g[p]={t:0,n:0}});
   var names=Object.keys(g).sort(function(a,b){return g[b].t-g[a].t});
   return backHead('Destinataires','Total payé et nombre de paiements')+'<div class="card" style="padding:4px 16px">'+names.map(function(p){
@@ -629,7 +632,7 @@ function vehHTML(){
 /* — Destinataire — */
 function openPayee(name){T.P={name:name,rename:name,confirmDel:false};openLayer('payee',payeeHTML)}
 function payeeHTML(){
-  var P=T.P,es=S.entries.filter(function(e){return e.payee===P.name&&e.type!=='note'}).sort(function(a,b){return a.date<b.date?1:-1});
+  var P=T.P,es=S.entries.filter(function(e){return e.payee===P.name&&(e.type!=='note'||noteOn(e))}).sort(function(a,b){return a.date<b.date?1:-1});
   var r=S.rules[P.name]||{cat:'divers',sub:''};
   return '<div class="sheet">'+sheetHead(esc(P.name),'p-close')+
    '<div class="kpis">'+kpi('Total payé',fmt(sum(es)))+kpi('Paiements',String(es.length))+'</div>'+
@@ -700,14 +703,14 @@ async function makePdf(){
   if(!es.length) return toast('Aucune écriture sur cette période');
   if(!window.jspdf||!window.jspdf.jsPDF) return toast('Le générateur de PDF n’a pas pu se charger');
   var doc=new window.jspdf.jsPDF({unit:'mm',format:'a4'});
-  var tOut=sum(es.filter(function(e){return e.type==='out'})),tIn=sum(es.filter(function(e){return e.type==='in'}));
+  var tOut=sum(es.filter(isOut)),tIn=sum(es.filter(function(e){return e.type==='in'}));
   doc.setFontSize(16);doc.text('Budget familial - écritures',14,16);
   doc.setFontSize(9);doc.setTextColor(90);
   doc.text('Période : '+dmy(X.from)+' au '+dmy(X.to)+' · créé le '+dmy(TODAY),14,22);
-  doc.text(plain('Sorties '+fmt(tOut)+' CHF · Entrées '+fmt(tIn)+' CHF · Solde '+fmt(tIn-tOut)+' CHF (notes de paiement exclues)'),14,27);
+  doc.text(plain('Sorties '+fmt(tOut)+' CHF · Entrées '+fmt(tIn)+' CHF · Solde '+fmt(tIn-tOut)+' CHF (notes de paiement comptées selon tes réglages)'),14,27);
   doc.autoTable({startY:32,styles:{fontSize:8,cellPadding:1.6},headStyles:{fillColor:[28,33,44]},alternateRowStyles:{fillColor:[245,246,248]},
     head:[['Date','Destinataire','Description','Rubrique','Montant CHF']],
-    body:es.map(function(e){return [dmy(e.date),e.payee||'-',e.desc||'',(e.type==='note'?'Note · ':'')+labelOf(e),(e.type==='in'?'+':e.type==='out'?'-':'')+plain(fmt(e.amount))]}),
+    body:es.map(function(e){return [dmy(e.date),e.payee||'-',e.desc||'',(e.type==='note'?'Note · ':'')+labelOf(e),(e.type==='in'?'+':isOut(e)?'-':'')+plain(fmt(e.amount))]}),
     columnStyles:{4:{halign:'right',cellWidth:26},0:{cellWidth:22}},
     didDrawPage:function(d){doc.setFontSize(8);doc.setTextColor(120);doc.text('Page '+doc.internal.getNumberOfPages(),doc.internal.pageSize.getWidth()-24,doc.internal.pageSize.getHeight()-8)}});
   var buf=doc.output('arraybuffer');
@@ -750,7 +753,7 @@ function reviewHTML(){
   var notes=S.entries.filter(function(e){return e.type==='note'});
   var fuelN=S.entries.filter(function(e){return e.cat==='voit'&&e.sub==='voit-essence'}).length;
   var h='<div class="sheet"><header><div><div class="lbl">Import terminé</div><h2>Vérifie tes rubriques</h2></div></header>'+
-   '<div class="card small"><b>'+S.entries.length+' écritures</b> importées de ton journal et de ta fiche voiture, dont '+fuelN+' pleins d’essence et '+notes.length+' notes de paiement (hors totaux). Ton budget démarre le <b>'+dmy(S.start)+'</b> : tout ce qui précède est archivé. Les destinataires ci-dessous servent à retenir leur rubrique.</div>';
+   '<div class="card small"><b>'+S.entries.length+' écritures</b> importées de ton journal et de ta fiche voiture, dont '+fuelN+' pleins d’essence et '+notes.length+' notes de paiement. Ton budget démarre le <b>'+dmy(S.start)+'</b> : tout ce qui précède est archivé. Les destinataires ci-dessous servent à retenir leur rubrique.</div>';
   if(gk.length||S.review.skipped.length||S.review.info.length){
     h+='<section class="stack"><h2>À vérifier</h2>';
     gk.forEach(function(g){var l=groups[g],f=l[0].flag;
@@ -831,6 +834,7 @@ document.addEventListener('click',function(ev){
     case 'c-veh':T.carId=id;return render();
     case 'c-add':return openEntry({cat:'voit',sub:el.dataset.sub,veh:T.carId});
     case 'n-acc':noteAcc=id;return render();
+    case 'n-tog':S.prefs.noteOff=S.prefs.noteOff||{};if(S.prefs.noteOff[id])delete S.prefs.noteOff[id];else S.prefs.noteOff[id]=1;save();return render();
     case 'n-add':return openEntry({type:'note',cat:'notes',sub:noteAcc});
     case 'e-new':return openEntry();
     case 'e-open':{var e=S.entries.filter(function(x){return x.id===id})[0];if(!e)return;
